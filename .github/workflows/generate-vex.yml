@@ -1,0 +1,84 @@
+name: Generate VEX blueprint for Grafana
+
+on:
+  workflow_run:
+    workflows: ["Build FIPS Grafana image"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Upstream version to build (e.g. 3.16.0)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  generate-vex:
+    runs-on: ubuntu-24.04
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository) }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+
+      - name: Resolve version
+        id: version
+        env:
+          VERSION: ${{ github.event.inputs.version }}
+        run: |
+          VERSION="${VERSION:-$(grep -oP '^VERSION="\${VERSION:-\K[^}]+' build-grafana-fips.sh)}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514  # v0.2.6
+        with:
+          version: v0.77.0
+
+      - name: Generate VEX per image and arch
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          IMAGE_NAMES=$(gh release view "v${VERSION}" \
+            --repo "${{ github.repository }}" \
+            --json assets \
+            --jq '[.assets[].name | select(test("-amd64\\.cdx\\.json$")) | gsub("-[0-9]+\\..*$"; "")] | .[]')
+
+          for IMAGE_NAME in ${IMAGE_NAMES}; do
+            echo "--- ${IMAGE_NAME} ---"
+            for ARCH in amd64 arm64; do
+              SBOM="/tmp/sbom/${IMAGE_NAME}-${VERSION}-${ARCH}.cdx.json"
+              gh release download "v${VERSION}" \
+                --repo "${{ github.repository }}" \
+                --pattern "${IMAGE_NAME}-${VERSION}-${ARCH}.cdx.json" \
+                --dir /tmp/sbom/
+              trivy sbom \
+                --format cyclonedx \
+                --quiet \
+                "${SBOM}" \
+                | jq 'del(.components, .dependencies, .["$schema"]) | .vulnerabilities = []' \
+                > "/tmp/${IMAGE_NAME}-${VERSION}-${ARCH}.vex.cdx.json"
+            done
+          done
+
+      - name: Attest VEX files
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2
+        with:
+          subject-path: /tmp/gl-fips-*-${{ steps.version.outputs.version }}-*.vex.cdx.json
+
+      - name: Attach VEX files to release
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "v${VERSION}" \
+            --repo "${{ github.repository }}" \
+            --clobber \
+            /tmp/gl-fips-*-${VERSION}-*.vex.cdx.json

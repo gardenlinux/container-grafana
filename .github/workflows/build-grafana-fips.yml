@@ -17,50 +17,45 @@ on:
         required: false
         default: ''
 permissions:
-  packages: write
-  contents: write
+  contents: read
 
 jobs:
   build-amd64:
     runs-on: ubuntu-24.04
+    permissions:
+      packages: write
     outputs:
       image_digest: ${{ steps.push.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Install syft
-        env:
-          SYFT_VERSION: '1.57.1'
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ARCH_SYFT=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
-          gh release download "v${SYFT_VERSION}" \
-              --repo anchore/syft \
-              --pattern "syft_${SYFT_VERSION}_linux_${ARCH_SYFT}.tar.gz" \
-              --pattern "syft_${SYFT_VERSION}_checksums.txt" \
-              --dir /tmp/syft-install
-          grep "syft_${SYFT_VERSION}_linux_${ARCH_SYFT}.tar.gz" /tmp/syft-install/syft_${SYFT_VERSION}_checksums.txt | \
-              (cd /tmp/syft-install && sha256sum -c)
-          tar -xzf "/tmp/syft-install/syft_${SYFT_VERSION}_linux_${ARCH_SYFT}.tar.gz" -C /usr/local/bin syft
+      - name: Install trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567  # v0.3.1
+        with:
+          version: v0.77.0
       - name: Build and push amd64 image
         id: push
         env:
           VERSION: ${{ inputs.version || github.event.inputs.version }}
           IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/gl-fips-grafana
         run: |
-          VERSION="${VERSION:-$(grep -m1 'VERSION:-' build-grafana-fips.sh | grep -oP '(?<=VERSION:-)[^}]+')}"
+          VERSION="${VERSION:-$(grep -oP '^VERSION="\${VERSION:-\K[^}]+' build-grafana-fips.sh)}"
           bash build-grafana-fips.sh
           docker push ghcr.io/${{ github.repository_owner }}/gl-fips-grafana:${VERSION}-amd64
+          sleep 3
           DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' \
             ghcr.io/${{ github.repository_owner }}/gl-fips-grafana:${VERSION}-amd64 | cut -d@ -f2)
+          [ -n "${DIGEST}" ] || { echo "Failed to retrieve image digest"; exit 1; }
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
 
       - name: Upload SBOM artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: sbom-amd64
           path: .build/grafana-fips-build/*.cdx.json
@@ -68,44 +63,40 @@ jobs:
 
   build-arm64:
     runs-on: ubuntu-24.04-arm
+    permissions:
+      packages: write
     outputs:
       image_digest: ${{ steps.push.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Install syft
-        env:
-          SYFT_VERSION: '1.57.1'
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ARCH_SYFT=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
-          gh release download "v${SYFT_VERSION}" \
-              --repo anchore/syft \
-              --pattern "syft_${SYFT_VERSION}_linux_${ARCH_SYFT}.tar.gz" \
-              --pattern "syft_${SYFT_VERSION}_checksums.txt" \
-              --dir /tmp/syft-install
-          grep "syft_${SYFT_VERSION}_linux_${ARCH_SYFT}.tar.gz" /tmp/syft-install/syft_${SYFT_VERSION}_checksums.txt | \
-              (cd /tmp/syft-install && sha256sum -c)
-          tar -xzf "/tmp/syft-install/syft_${SYFT_VERSION}_linux_${ARCH_SYFT}.tar.gz" -C /usr/local/bin syft
+      - name: Install trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567  # v0.3.1
+        with:
+          version: v0.77.0
       - name: Build and push arm64 image
         id: push
         env:
           VERSION: ${{ inputs.version || github.event.inputs.version }}
           IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/gl-fips-grafana
         run: |
-          VERSION="${VERSION:-$(grep -m1 'VERSION:-' build-grafana-fips.sh | grep -oP '(?<=VERSION:-)[^}]+')}"
+          VERSION="${VERSION:-$(grep -oP '^VERSION="\${VERSION:-\K[^}]+' build-grafana-fips.sh)}"
           bash build-grafana-fips.sh
           docker push ghcr.io/${{ github.repository_owner }}/gl-fips-grafana:${VERSION}-arm64
+          sleep 3
           DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' \
             ghcr.io/${{ github.repository_owner }}/gl-fips-grafana:${VERSION}-arm64 | cut -d@ -f2)
+          [ -n "${DIGEST}" ] || { echo "Failed to retrieve image digest"; exit 1; }
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
 
       - name: Upload SBOM artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: sbom-arm64
           path: .build/grafana-fips-build/*.cdx.json
@@ -113,12 +104,16 @@ jobs:
 
   push-manifest:
     runs-on: ubuntu-24.04
+    permissions:
+      packages: write
     needs: [build-amd64, build-arm64]
     outputs:
       image_digest: ${{ steps.manifest.outputs.image_digest }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -128,7 +123,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version || github.event.inputs.version }}
         run: |
-          VERSION="${VERSION:-$(grep -m1 'VERSION:-' build-grafana-fips.sh | grep -oP '(?<=VERSION:-)[^}]+')}"
+          VERSION="${VERSION:-$(grep -oP '^VERSION="\${VERSION:-\K[^}]+' build-grafana-fips.sh)}"
           docker manifest create \
             ghcr.io/${{ github.repository_owner }}/gl-fips-grafana:${VERSION} \
             ghcr.io/${{ github.repository_owner }}/gl-fips-grafana:${VERSION}-amd64 \
@@ -149,44 +144,66 @@ jobs:
       attestations: write
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - name: Check if release already exists
+        id: check_release
+        env:
+          VERSION: ${{ inputs.version || github.event.inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${VERSION:-$(grep -oP '^VERSION="\${VERSION:-\K[^}]+' build-grafana-fips.sh)}"
+          if gh release view "v${VERSION}" --repo "${{ github.repository }}" &>/dev/null; then
+            echo "Release v${VERSION} already exists, skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3
+        if: steps.check_release.outputs.skip == 'false'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Download amd64 SBOM artifact
-        uses: actions/download-artifact@v4
+        if: steps.check_release.outputs.skip == 'false'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           name: sbom-amd64
           path: sbom/
       - name: Download arm64 SBOM artifact
-        uses: actions/download-artifact@v4
+        if: steps.check_release.outputs.skip == 'false'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           name: sbom-arm64
           path: sbom/
       - name: Attest amd64 image
-        uses: actions/attest-build-provenance@v2
+        if: steps.check_release.outputs.skip == 'false'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2
         with:
           subject-name: ghcr.io/${{ github.repository_owner }}/gl-fips-grafana
           subject-digest: ${{ needs.build-amd64.outputs.image_digest }}
           push-to-registry: true
       - name: Attest arm64 image
-        uses: actions/attest-build-provenance@v2
+        if: steps.check_release.outputs.skip == 'false'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2
         with:
           subject-name: ghcr.io/${{ github.repository_owner }}/gl-fips-grafana
           subject-digest: ${{ needs.build-arm64.outputs.image_digest }}
           push-to-registry: true
       - name: Attest SBOMs
-        uses: actions/attest-build-provenance@v2
+        if: steps.check_release.outputs.skip == 'false'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2
         with:
           subject-path: sbom/*.cdx.json
       - name: Generate SLSA provenance
+        if: steps.check_release.outputs.skip == 'false'
         env:
           VERSION: ${{ inputs.version || github.event.inputs.version }}
           IMAGE_DIGEST: ${{ needs.push-manifest.outputs.image_digest }}
         run: |
-          VERSION="${VERSION:-$(grep -m1 'VERSION:-' build-grafana-fips.sh | grep -oP '(?<=VERSION:-)[^}]+')}"
+          VERSION="${VERSION:-$(grep -oP '^VERSION="\${VERSION:-\K[^}]+' build-grafana-fips.sh)}"
           python3 generate-provenance.py \
             --app grafana \
             --version "${VERSION}" \
@@ -196,11 +213,12 @@ jobs:
             --output /tmp/provenance.json
 
       - name: Publish GitHub Release with SBOMs
+        if: steps.check_release.outputs.skip == 'false'
         env:
           VERSION: ${{ inputs.version || github.event.inputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VERSION="${VERSION:-$(grep -m1 'VERSION:-' build-grafana-fips.sh | grep -oP '(?<=VERSION:-)[^}]+')}"
+          VERSION="${VERSION:-$(grep -oP '^VERSION="\${VERSION:-\K[^}]+' build-grafana-fips.sh)}"
           {
             echo "FIPS-enabled Grafana image v${VERSION}"
             echo ""
@@ -227,11 +245,7 @@ jobs:
           gh release create "v${VERSION}" \
             --repo "${{ github.repository }}" \
             --title "v${VERSION}" \
-            --notes-file /tmp/release-notes.md \
-            || gh release edit "v${VERSION}" \
-                 --repo "${{ github.repository }}" \
-                 --title "v${VERSION}" \
-                 --notes-file /tmp/release-notes.md
+            --notes-file /tmp/release-notes.md
           gh release upload "v${VERSION}" \
             --repo "${{ github.repository }}" \
             --clobber \
