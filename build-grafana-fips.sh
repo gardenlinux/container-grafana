@@ -9,7 +9,7 @@ WORKDIR="${WORKDIR:-.build/grafana-fips-build}"
 WORKDIR="$(mkdir -p "${WORKDIR}" && cd "${WORKDIR}" && pwd)"
 IMAGE_NAME="${IMAGE_NAME:-gl-fips-grafana}"
 ARCH="${ARCH:-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')}"
-VERSION="${VERSION:-13.4.0}"
+VERSION="${VERSION:-13.4.1}"
 UPSTREAM_GIT_SHA="${UPSTREAM_GIT_SHA:-6211f8b4650534658fa1a81b8a14f3c5f57c8061}"
 GO_IMAGE="${GO_IMAGE:-golang:1.27-alpine}"
 # Space-separated list of additional plugins to bake into the image at build time,
